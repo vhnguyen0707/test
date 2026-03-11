@@ -11,6 +11,12 @@ const config: Config = {
       "ts-jest",
       {
         useESM: true,
+        tsconfig: {
+          module: "esnext",
+          moduleResolution: "node",
+          esModuleInterop: true,
+          allowSyntheticDefaultImports: true,
+        },
       },
     ],
   },
@@ -18,6 +24,8 @@ const config: Config = {
   moduleNameMapper: {
     "^(\\.{1,2}/.*)\\.js$": "$1",
   },
+
+  testMatch: ["**/*.test.ts"],
 };
 
 export default config;
