@@ -1,16 +1,16 @@
 // global error handler
 import { Request, Response, NextFunction } from "express";
-import { HttpException } from "./httpException";
+import { HttpException } from "../utils/httpException.js";
 
 export function errorHandler(
-    err: Error,
+    err: unknown,
     _req: Request,
     res: Response,
-    _next: NextFunction, // Express detects error middleware by its signature otherwise, will not trat as an error handler
+    _next: NextFunction,
 ): Response {
     if (err instanceof HttpException) {
         return res.status(err.status).json({
-            message: err.message
+            message: (err as Error)?.message ?? "Unknown Error"
         });
     }
 

@@ -1,11 +1,11 @@
 import { NextFunction, Request, Response } from "express";
-import { registerSchema } from "../validations/register.schema";
-import { getCommonStudentsSchema } from "../validations/getCommonStudents.schema";
-import { HttpException } from "../utils/httpException";
-import { getCommonStudentsService, registerStudentsService, retrieveForNotificationsService, suspendStudentService } from "../services/school.service";
+import { registerSchema } from "../validations/register.schema.js";
+import { getCommonStudentsSchema } from "../validations/getCommonStudents.schema.js";
+import { HttpException } from "../utils/httpException.js";
+import { getCommonStudentsService, registerStudentsService, retrieveForNotificationsService, suspendStudentService } from "../services/school.service.js";
 import Joi from "joi";
-import { suspendSchema } from "../validations/suspend.schema";
-import { retrieveForNotificationsSchema } from "../validations/retrieveForNotifications.schema";
+import { suspendSchema } from "../validations/suspend.schema.js";
+import { retrieveForNotificationsSchema } from "../validations/retrieveForNotifications.schema.js";
 
 export async function registerStudents(req: Request, res: Response, next: NextFunction) {
     const error = registerSchema.validate(req.body).error as Joi.ValidationError;
@@ -24,14 +24,15 @@ export async function registerStudents(req: Request, res: Response, next: NextFu
 }
 
 export async function getCommonStudents(req: Request, res: Response, next: NextFunction) {
-    const { error, value: teachers } = getCommonStudentsSchema.validate(req.query);
+    const { error, value } = getCommonStudentsSchema.validate(req.query);
 
     if (error) {
         throw new HttpException(400, error.message);
     }
 
     try {
-        const students = await getCommonStudentsService(teachers);
+        const teachers = (value as {teacher: Array<string> }).teacher;
+        const students = await getCommonStudentsService(teachers as Array<string>);
         return res.json({students});
     } catch (e) {
         return next(e);

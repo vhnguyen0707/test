@@ -1,108 +1,60 @@
-import { prisma } from "../prismaClient";
-import { HttpException } from "../utils/httpException";
-const BATCH_SIZE = 10;
+import { prisma } from "../prismaClient.js";
+import { HttpException } from "../utils/httpException.js";
 const EMAIL_REGEX = /@([^\s]+)/g;
 
 export const registerStudentsService = async (
     teacherEmail: string, 
     studentEmails: Array<string>
 ) => {
-    const teacher = await prisma.teacher.findUnique({
-        where: { email: teacherEmail }
-    });
+    return prisma.$transaction(async (tx) => {
+        const teacher = await tx.teacher.findUnique({
+            where: { email: teacherEmail }
+        });
 
-    if (!teacher) {
-        throw new HttpException(404, "Teacher Not Found");
-    }
-
-    const students = await prisma.student.findMany({
-        where: {
-            email: {
-                in: studentEmails 
-            }
+        if (!teacher) {
+            throw new HttpException(404, "Teacher not found!");
         }
-    });
 
-    if (students.length !== studentEmails.length) {
-        throw new HttpException(404, "Some Student Not Found") // TODO: fix this?
-    }
+        const students = await tx.student.findMany({
+            where: { email: { in: studentEmails }},
+            select: {
+                id: true,
+                email: true,
+                suspended: true,
+            },
+        });
 
-    // upsert
-    await Promise.all(
-        students.map((student) => 
-            prisma.registration.upsert({
-                where: {
-                    teacherId_studentId: {
-                        teacherId: teacher.id,
-                        studentId: student.id,
-                    }
-                }, 
-                update: {},
-                create: {
-                    teacherId: teacher.id,
-                    studentId: student.id
-                }
-            })
-        )
-    ); // running too many queries at once can overwhelm the connection pool of mysql thru prisma (5-10 connections) -> use batching or sequential
+        if (students.length !== studentEmails.length) {
+            throw new HttpException(404, "Some students not found");
+        }
 
-    // for (let i = 0; i < students.length; i += BATCH_SIZE) {
-    //     const batch = students.slice(i, i + BATCH_SIZE);
+        const activeStudents = students.filter(s => !s.suspended);
 
-    //     await Promise.all(
-    //         batch.map((student) =>
-    //         prisma.registration.upsert({
-    //             where: {
-    //             teacherId_studentId: {
-    //                 teacherId: teacher.id,
-    //                 studentId: student.id
-    //             }
-    //             },
-    //             update: {},
-    //             create: {
-    //             teacherId: teacher.id,
-    //             studentId: student.id
-    //             }
-    //         })
-    //         )
-    //     );
-    // }
-
-    // transaction: parallel execution + atomic safety (if 1 query fails -> everythin rolls back, no partial state)
-    // await prisma.$transaction(
-    //     students.map((student) =>
-    //         prisma.registration.upsert({
-    //         where: {
-    //             teacherId_studentId: {
-    //             teacherId: teacher.id,
-    //             studentId: student.id
-    //             }
-    //         },
-    //         update: {},
-    //         create: {
-    //             teacherId: teacher.id,
-    //             studentId: student.id
-    //         }
-    //         })
-    //     )
-    // );
-
-    // if very large data (1000) use createMany + skipDuplicates
+        await tx.registration.createMany({
+            data: activeStudents.map(s => ({
+                teacherId: teacher.id,
+                studentId: s.id,
+            })),
+            skipDuplicates: true
+        });
+    })
+    
 }
 
 export const getCommonStudentsService = async (
     teacherEmails: Array<string>
 ): Promise<Array<string>> => {
-    // get teacher IDs
+    if (!teacherEmails?.length) return [];
+
     const students = await prisma.student.findMany({
         where: {
-            teachers: {
-                every: {
-                    teacher: {
-                        email: { in: teacherEmails }
+            AND: teacherEmails.map(email => ({
+                teachers: {
+                    some: {
+                        teacher: { email }
                     }
                 }
-            }
+            }))
         },
         select: { email: true}
     });
@@ -116,6 +68,10 @@ export const suspendStudentService = async (email: string) => {
     
     if (!student) {
         throw new HttpException(404, "Student Not Found");
+    }
+
+    if (student.suspended) {
+        return;
     }
 
     await prisma.student.update({
@@ -132,20 +88,21 @@ export const retrieveForNotificationsService = async(teacherEmail: string, notif
         throw new HttpException(404, "Teacher Not Found");
     }
     const matches = notification.match(EMAIL_REGEX);
+    let mentionedStudents: Array<{ email: string }> = [];
+    if (matches?.length) {
+        const mentions = matches.map(m => m.slice(1)); 
 
-    if (!matches) {
-        return [];
+        mentionedStudents = await prisma.student.findMany({
+            where: {
+                email: { in: mentions },
+                suspended: false
+            },
+            select: { email: true }
+        });
+
+        console.log('men', mentionedStudents);
     }
-    const mentions = matches.map(m => m.slice(1)); // remove @
-
-    // non-suspended mentioned students
-    const mentionedStudents = await prisma.student.findMany({
-        where: {
-            email: { in: mentions },
-            suspended: false
-        },
-        select: { email: true }
-    });
+    
 
     const registeredStudents = await prisma.student.findMany({
         where: {
@@ -162,8 +119,8 @@ export const retrieveForNotificationsService = async(teacherEmail: string, notif
     });
 
     const recipients = new Set([
-        ...mentionedStudents.map(s => s.email),
-        ...registeredStudents.map(s => s.email)
+        ...mentionedStudents.map((s: {email: string}) => s.email),
+        ...registeredStudents.map((s: {email: string}) => s.email)
     ])
 
     return Array.from(recipients);
